@@ -367,5 +367,5 @@ fills with the rollout's own predictions. With 3:
 ```
 
 The value is an integer up to the level's training context (`wm.history_size`), or `train`
-for that training context. The default is 1 (`ẑ_{k+1} = f(ẑ_k)`). The Push-T flat, 2-level
-and 3-level configs use `train`.
+for that training context. The default is 1 (`ẑ_{k+1} = f(ẑ_k)`). The Push-T flat and
+2- to 4-level configs (`pusht_flat`, `pusht_l2`, `pusht_l3`, `pusht_l4`) use `train`.
