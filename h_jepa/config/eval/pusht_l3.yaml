@@ -72,6 +72,7 @@ hierarchical_plan_config:
     pre_decay_horizon: 2
     action_block: 5
     cost_last_n: 2
+    predictor_context: train  # latents per predicted step: an int, or train for the training context
     action_cost_weight: 0.2
   level2:
     horizon: 2
@@ -79,11 +80,13 @@ hierarchical_plan_config:
     action_block: 1
     action_dim: 4
     cost_last_n: 1
+    predictor_context: train
   level3:
     horizon: 4
     action_block: 1
     action_dim: 4
     cost_last_n: 1
+    predictor_context: train
 eval:
   num_eval: 50
   goal_offset_steps: 75

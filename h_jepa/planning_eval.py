@@ -199,6 +199,54 @@ def load_model(cfg: DictConfig, model=None):
     return model
 
 
+def _predictor_training_context(jepa) -> int:
+    """Latents the level's predictor saw per prediction in training (its wm.history_size).
+
+    ARPredictor sizes its positional embedding with num_frames=wm.history_size, so that length
+    is both the training context and the most the predictor accepts.
+    """
+    from models.predictors.predictors import ARPredictor
+
+    ar = next((m for m in jepa.predictor.modules() if isinstance(m, ARPredictor)), None)
+    if ar is None:
+        raise ValueError(
+            f"predictor_context='train' needs an ARPredictor (found {type(jepa.predictor).__name__}); "
+            "set an integer instead."
+        )
+    return int(ar.pos_embedding.shape[1])
+
+
+def apply_predictor_context(cfg: DictConfig, model) -> dict[int, int]:
+    """Set each level's planning rollout context from its plan config's predictor_context.
+
+    predictor_context: an int N (the predictor sees the latest N latents: the real start latent,
+    then predicted ones), or 'train' for the level's training context. Missing means 1, the
+    single-latent rollout. Returns {level: context}.
+    """
+    if _is_hierarchical_solver(cfg):
+        jepas = {level: model.get_level(level) for level in range(1, model.num_levels + 1)}
+        plan_cfgs = {level: cfg.hierarchical_plan_config[f"level{level}"] for level in jepas}
+    else:
+        jepas = {int(getattr(model, "level", 1)): model}
+        plan_cfgs = {level: cfg.plan_config for level in jepas}
+
+    contexts = {}
+    for level, jepa in jepas.items():
+        value = plan_cfgs[level].get("predictor_context", 1)
+        context = 1
+        if value != 1:
+            train_context = _predictor_training_context(jepa)
+            context = train_context if value == "train" else int(value)
+            if not 1 <= context <= train_context:
+                raise ValueError(
+                    f"level{level} predictor_context={value} is outside [1, {train_context}]"
+                )
+        jepa.planning_context = context
+        contexts[level] = context
+    print(f"Planning predictor context per level: {contexts}")
+    return contexts
+
+
 def build_solver(cfg: DictConfig, model):
     if _is_hierarchical_solver(cfg):
         return build_hierarchical_solver(cfg, model)
@@ -217,6 +265,7 @@ def _build_policy(
     model = load_model(cfg, model)
     if _is_hierarchical_solver(cfg):
         _drop_levels_above_model(cfg, model.num_levels)
+    apply_predictor_context(cfg, model)
     policy_config = _build_policy_plan_config(cfg)
     solver = build_solver(cfg, model)
 

@@ -40,6 +40,7 @@ plan_config:
   receding_horizon: 2
   action_block: 5
   cost_last_n: 2
+  predictor_context: train  # latents per predicted step: an int, or train for the training context
 eval:
   num_eval: 50
   goal_offset_steps: 75

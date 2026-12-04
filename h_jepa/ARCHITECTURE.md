@@ -355,4 +355,17 @@ For the offline PushT example: `span(1) = 5`, `span(2) = 5 × 15 = 75` real step
 
 Each level can use a different solver and budget. The hierarchical eval configs
 use separate level-specific settings for horizon, `num_subgoals`, `cost_last_n`,
-`intermediate_cost_weight`, and solver-specific optimization parameters.
+`intermediate_cost_weight`, `predictor_context`, and solver-specific optimization parameters.
+
+**Predictor context**: `predictor_context` (in `plan_config`, or per level in
+`hierarchical_plan_config.levelN`) sets how many of the latest latents each predicted step
+of the planning rollout sees. The rollout still starts from one real latent; the window then
+fills with the rollout's own predictions. With 3:
+
+```
+ẑ2 = f(z1), ẑ3 = f(z1, ẑ2), ẑ4 = f(z1, ẑ2, ẑ3), ẑ5 = f(ẑ2, ẑ3, ẑ4), ...
+```
+
+The value is an integer up to the level's training context (`wm.history_size`), or `train`
+for that training context. The default is 1 (`ẑ_{k+1} = f(ẑ_k)`). The Push-T flat and
+2- to 4-level configs (`pusht_flat`, `pusht_l2`, `pusht_l3`, `pusht_l4`) use `train`.
