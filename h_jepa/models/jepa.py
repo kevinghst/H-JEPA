@@ -373,8 +373,15 @@ class JEPA(nn.Module):
             pred_input = torch.cat([emb[:, :1], predicted[:, 1:T].detach()], dim=1)
         return torch.stack(passes)
 
-    def rollout(self, info, action_sequence, history_size: int = 1):
-        """Rollout the model given an initial info dict and action sequence."""
+    def rollout(self, info, action_sequence, history_size: int | None = None):
+        """Rollout the model given an initial info dict and action sequence.
+
+        history_size: how many of the latest latents (the real start latent, then the rollout's
+        own predictions) each predicted step sees. None reads ``self.planning_context``, set per
+        level by the planning eval (``predictor_context``), else 1.
+        """
+        if history_size is None:
+            history_size = int(getattr(self, "planning_context", 1))
 
         assert "pixels" in info, "pixels not in info_dict"
         H = info["pixels"].size(2)
