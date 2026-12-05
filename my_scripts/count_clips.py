@@ -5,7 +5,7 @@ import h5py
 import numpy as np
 
 try:
-    import hdf5plugin  # noqa: F401
+    import hdf5plugin  
 except ImportError:
     pass
 
@@ -20,7 +20,6 @@ def get_episode_lengths(f, key):
 
 
 def level1_frames_needed(num_steps, strides, windows):
-    """strides/windows are listed for levels 2, 3, ... in order."""
     need = num_steps
     for stride, window in zip(reversed(strides), reversed(windows)):
         need = (need - 1) * stride + window
@@ -34,16 +33,16 @@ def count_clips(lengths, raw_len):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("h5_path")
-    parser.add_argument("--len-key", default="ep_len")
-    parser.add_argument("--frameskip", type=int, default=5)
-    parser.add_argument("--strides", type=int, nargs="+", default=[2, 2, 2])
-    parser.add_argument("--windows", type=int, nargs="+", default=None)
-    parser.add_argument("--num-steps", type=int, default=4)
+    parser.add_argument("len-key", default="ep_len")
+    parser.add_argument("frameskip", type=int, default=5)
+    parser.add_argument("strides", type=int, nargs="+", default=[2, 2, 2])
+    parser.add_argument("windows", type=int, nargs="+", default=None)
+    parser.add_argument("num-steps", type=int, default=4)
     args = parser.parse_args()
 
     windows = args.windows or [1] * len(args.strides)
     if len(windows) != len(args.strides):
-        raise SystemExit("--windows needs one value per entry in --strides")
+        raise SystemExit("windows needs one value per entry in strides")
 
     with h5py.File(args.h5_path, "r") as f:
         lengths = get_episode_lengths(f, args.len_key)
