@@ -41,7 +41,8 @@ IMAGENET_STD = (0.229, 0.224, 0.225)
 
 class GradClipModule(spt.Module):
     def clip_gradients(self, optimizer, gradient_clip_val=None, gradient_clip_algorithm=None):
-        if not self._train_cfg.get("grad_clip_per_level", False):
+        # OmegaConf.select: DictConfig.get on a missing key leaks the frame with omegaconf < 2.4 (see hjepa_utils._opt).
+        if not OmegaConf.select(self._train_cfg, "grad_clip_per_level", default=False):
             return super().clip_gradients(optimizer, gradient_clip_val, gradient_clip_algorithm)
         # grad_clip_per_level: each param group (level{N}) gets its own norm budget.
         for group in optimizer.param_groups:

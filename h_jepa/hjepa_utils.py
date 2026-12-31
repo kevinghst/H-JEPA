@@ -1,24 +1,45 @@
 import torch
+from omegaconf import DictConfig, OmegaConf
 from torch.nn import functional as F
+
+_ABSENT = object()
+
+
+def _opt(node, key, default=None):
+    """Read an optional config key without creating a reference cycle.
+
+    With omegaconf < 2.4 (hydra-core 1.3 requires it), ``DictConfig.get`` and ``in`` raise and
+    swallow an exception when a struct config lacks the key. That exception keeps the calling
+    frame alive until Python's cyclic garbage collector runs (hydra-ecosystem/omegaconf#1314,
+    fixed in omegaconf 2.4.0). In the training step that frame holds the batch, so GPU memory
+    keeps growing. ``OmegaConf.select`` does not raise for a missing key.
+    """
+    if isinstance(node, DictConfig):
+        return OmegaConf.select(node, key, default=default)
+    return node.get(key, default)
+
+
+def _has(node, key):
+    return _opt(node, key, _ABSENT) is not _ABSENT
 
 
 def _loss_components(loss_cfg):
-    components = {name: loss_cfg[name] for name in ("embed", "pixel", "proprio") if name in loss_cfg}
+    components = {name: loss_cfg[name] for name in ("embed", "pixel", "proprio") if _has(loss_cfg, name)}
     return components or {"embed": loss_cfg}
 
 
 def _loss_term_enabled(component_cfg, name):
-    if name == "pred" and name not in component_cfg:
+    if name == "pred" and not _has(component_cfg, name):
         return True
-    if name not in component_cfg:
+    if not _has(component_cfg, name):
         return False
-    return bool(component_cfg[name].get("enabled", False))
+    return bool(_opt(component_cfg[name], "enabled", False))
 
 
 def _loss_term_weight(component_cfg, name):
-    if name == "pred" and name not in component_cfg:
+    if name == "pred" and not _has(component_cfg, name):
         return 1.0
-    return float(component_cfg[name].get("weight", 1.0))
+    return float(_opt(component_cfg[name], "weight", 1.0))
 
 
 def _component_key(component, level):
@@ -63,13 +84,13 @@ def hjepa_forward(self, batch, stage, cfg, *, normalize_batch):
         level_suffix = f"_level{level}"
         level_cfg = cfg[f"level{level}"]
         history_size = int(level_cfg.wm.history_size)
-        rollout_n = int(level_cfg.wm.get("rollout_n", 1))
-        rollout_loss_weight = float(level_cfg.wm.get("rollout_loss_weight", 1.0))
+        rollout_n = int(_opt(level_cfg.wm, "rollout_n", 1))
+        rollout_loss_weight = float(_opt(level_cfg.wm, "rollout_loss_weight", 1.0))
         jepa = self.model.get_level(level)
         emb = output[f"embed_{level}"]
         act_emb = output[f"action_{level}"]
 
-        nsteps = level_cfg.wm.get("nsteps", None)
+        nsteps = _opt(level_cfg.wm, "nsteps", None)
         if nsteps is not None:
             pred_passes = jepa.parallel_unroll(emb, act_emb, int(nsteps))
             pred_emb = pred_passes.mean(dim=0)[:, 1:]
@@ -102,7 +123,7 @@ def hjepa_forward(self, batch, stage, cfg, *, normalize_batch):
             component_emb = output[_component_key(component, level)]
             component_loss = None
             tgt_component = (
-                component_emb.detach() if level_cfg.wm.get("detach_pred_target") else component_emb
+                component_emb.detach() if _opt(level_cfg.wm, "detach_pred_target") else component_emb
             )
 
             if _loss_term_enabled(component_cfg, "pred") and nsteps is not None:
@@ -150,7 +171,7 @@ def hjepa_forward(self, batch, stage, cfg, *, normalize_batch):
             output[f"{component}_loss{level_suffix}"] = component_loss
             level_loss = component_loss if level_loss is None else level_loss + component_loss
 
-        action_sigreg_coeff = float(level_cfg.get("action_sigreg_coeff", 0.0))
+        action_sigreg_coeff = float(_opt(level_cfg, "action_sigreg_coeff", 0.0))
         if action_sigreg_coeff > 0:
             action_sigreg_loss = getattr(self, _sigreg_module_name("action", level))(
                 act_emb[:, : emb.size(1) - 1].transpose(0, 1)
@@ -158,7 +179,7 @@ def hjepa_forward(self, batch, stage, cfg, *, normalize_batch):
             output[_component_loss_key("sigreg", "action", level_suffix)] = action_sigreg_loss
             level_loss = level_loss + action_sigreg_coeff * action_sigreg_loss
 
-        idm_coeff = float(level_cfg.get("idm_coeff", 0.0))
+        idm_coeff = float(_opt(level_cfg, "idm_coeff", 0.0))
         if idm_coeff > 0:
             idm_loss = jepa.idm_loss_fn(emb, act_emb)
             output[f"idm_loss{level_suffix}"] = idm_loss
