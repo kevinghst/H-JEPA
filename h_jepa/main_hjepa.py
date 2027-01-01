@@ -120,7 +120,39 @@ def _configure_runtime_performance():
     torch.backends.cudnn.benchmark = True
 
 
+_BG = {"calls": int(os.environ.get("HJEPA_BG_START", 0))}
+
+
+def _train_bg_paste(batch, training):
+    """Background-swap augmentation (training only, off unless HJEPA_TRAIN_BG is set).
+
+    HJEPA_TRAIN_BG=<bank.pt, (N,3,H,W) uint8>: every white pixel (>=245 on all channels) of every
+    frame gets the pixel of a randomly drawn bank image (one image per frame, redrawn every step).
+    HJEPA_BG_MIXRAMP=<steps>: share of clips that get backgrounds rises linearly 0 -> 1 over this
+    many training steps (the rest stay white); 0 = all clips from the start.
+    HJEPA_BG_START=<step>: ramp counter when resuming from a checkpoint."""
+    path = os.environ.get("HJEPA_TRAIN_BG")
+    if not path:
+        return
+    if training:
+        _BG["calls"] += 1
+    ramp = int(os.environ.get("HJEPA_BG_MIXRAMP", 0))
+    frac = 1.0 if (not ramp or _BG["calls"] >= ramp) else _BG["calls"] / ramp
+    for key, v in list(batch.items()):
+        if not key.startswith("pixels") or not torch.is_tensor(v) or v.dtype != torch.uint8 or v.ndim != 5:
+            continue
+        if ("bank", v.device) not in _BG:
+            _BG[("bank", v.device)] = torch.load(path).to(v.device)
+        bank = _BG[("bank", v.device)]
+        n, t = v.shape[:2]
+        bg = bank[torch.randint(0, len(bank), (n, t), device=v.device)]
+        white = (v >= 245).all(dim=-3, keepdim=True)
+        nat = (torch.rand(n, device=v.device) < frac).view(-1, 1, 1, 1, 1)
+        batch[key] = torch.where(white & nat, bg, v)
+
+
 def _normalize_uint8_images_on_device(batch):
+    _train_bg_paste(batch, torch.is_grad_enabled())
     for key, value in list(batch.items()):
         if not key.startswith("pixels"):
             continue
@@ -200,6 +232,12 @@ def run(cfg):
 
     normalizer_artifact = build_normalizer_artifact(cfg, train_dataset)
     world_model, losses = create_world_model(cfg)
+    # HJEPA_INIT=<*_object.ckpt>: start from saved weights (e.g. the released model) instead of random init.
+    if os.environ.get("HJEPA_INIT"):
+        src = torch.load(os.environ["HJEPA_INIT"], map_location="cpu", weights_only=False)
+        missing, unexpected = world_model.load_state_dict(src.state_dict(), strict=False)
+        logging.info(f"[init] loaded {os.environ['HJEPA_INIT']} missing={missing} unexpected={unexpected}")
+        del src
     world_model.normalizer_artifact = normalizer_artifact
     models = {
         "model": world_model,

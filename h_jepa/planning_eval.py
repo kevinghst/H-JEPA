@@ -411,6 +411,7 @@ def _run_chunked_eval(
             gen.manual_seed(seed + start)
         # shallow per-episode copies: evaluate_from_dataset reassigns their columns in place
         chunk = {**payload, "data": [dict(ep) for ep in payload["data"][start:end]], "episodes_idx": ep_idx[start:end]}
+        os.environ["HJEPA_BG_OFFSET"] = str(start)  # task index, so stable_worldmodel.policy picks per-task test backgrounds (HJEPA_BG)
         world = swm.World(**{**world_cfg, "num_envs": end - start}, image_shape=image_shape)
         try:
             world.set_policy(policy)
