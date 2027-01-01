@@ -1,3 +1,4 @@
+import os
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
@@ -174,6 +175,10 @@ class BasePolicy:
                 v = self.process[k].transform(v)
                 v = v.reshape(shape)
 
+            # Background-shift test (off unless HJEPA_BG is set): paste bank images on white pixels.
+            # Task i gets image A[i] for observations and B[i] (HJEPA_BG_COND=diff) or A[i] (=same) for the goal.
+            if os.environ.get('HJEPA_BG') and is_numpy and (k.startswith('pixels') or k.startswith('goal')) and v.dtype == np.uint8 and v.ndim >= 4 and v.shape[-1] == 3:
+                v = _paste_bg(v, goal=k.startswith('goal'))
             # collapse env and time dimensions for transform (e, t, ...) -> (e * t, ...)
             # then restore after transform
             if hasattr(self, 'transform') and k in self.transform:
@@ -522,3 +527,17 @@ def AutoCostModel(
 
 # Alias for backward compatibility and type hinting
 Policy = BasePolicy
+
+_BG = None
+def _paste_bg(v, goal):
+    import torch
+    global _BG
+    if _BG is None:
+        bank = torch.load(os.environ['HJEPA_BG'])                        # N,3,224,224 uint8 test images, disjoint from the training bank
+        o = torch.randperm(len(bank), generator=torch.Generator().manual_seed(11))
+        _BG = (bank[o[:100]].permute(0, 2, 3, 1).numpy(), bank[o[100:200]].permute(0, 2, 3, 1).numpy())
+    A, B = _BG; bg = B if (goal and os.environ.get('HJEPA_BG_COND', 'diff') == 'diff') else A
+    e = v.shape[0]; assert v.shape[-3:-1] == bg.shape[1:3], (v.shape, bg.shape)
+    b = bg[(int(os.environ.get('HJEPA_BG_OFFSET', 0)) + np.arange(e)) % len(bg)].reshape(e, *([1] * (v.ndim - 4)), *bg.shape[1:])
+    out = np.where((v >= 245).all(-1, keepdims=True), b, v).astype(v.dtype)
+    return out
